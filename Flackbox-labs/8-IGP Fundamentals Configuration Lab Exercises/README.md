@@ -1,0 +1,23 @@
+# Lab: IGP Fundamentals Configuration
+
+**Source:** Flackbox CCNA course, Lab 19-1 — IGP Interior Gateway Protocol Fundamentals Configuration (https://www.flackbox.com/)
+
+**Goal:** Configure RIPv2 and EIGRP on the same network and observe how administrative distance decides which protocol's routes are installed, while making sure internal networks are not advertised to the service provider.
+
+**What I configured:**
+IP addresses were already in place on all routers, so this lab was purely routing protocol configuration. I started with RIPv2 on every router using `router rip`, `version 2`, `no auto-summary` and `network 10.0.0.0`, which advertises every 10.x network while deliberately leaving 203.0.113.0/24 out. After convergence I checked `show ip route` on R1 and every remote subnet appeared as an R route, with 10.1.1.0/24 reachable over two equal-cost paths at hop count 2 via 10.0.0.2 and 10.0.3.2. I then handled the service provider connection on R4, which needed two things: the 203.0.113.0/24 network advertised into RIP so the internal routers could reach it, and no internal networks leaking out toward the ISP. I did this with `passive-interface f1/1` on R4 so RIP stops sending updates out of the ISP-facing interface while still advertising that interface's connected network, followed by `network 203.0.113.0` in the RIP process. Next I added a default static route on R4 with `ip route 0.0.0.0 0.0.0.0 203.0.113.2` and injected it into RIP with `default-information originate` under the RIP process, which is the step that lets the other routers learn the Internet path dynamically instead of each needing its own static route. For EIGRP I enabled AS 100 on every router with `router eigrp 100` and `network 10.0.0.0`, again excluding 203.0.113.0/24. I left RIP running alongside EIGRP on purpose so I could see which protocol wins.
+
+**How I verified it:**
+- `show ip route` on R1 after RIPv2 confirmed all remote subnets were present as R entries with hop-count metrics, and that 10.1.1.0/24 had two equal-cost paths via 10.0.0.2 and 10.0.3.2.
+- `ping 10.1.2.10` from PC1 reached PC3 with TTL 125, with the first packet dropped while ARP and the route settled and the remaining three succeeding.
+- `show ip route` on R1 after the R4 changes showed R 203.0.113.0/24 via 10.0.3.2, confirming the ISP network was now advertised internally.
+- `show ip route` on R1 after the default route work showed `Gateway of last resort is 10.0.3.2 to network 0.0.0.0` and an R* 0.0.0.0/0 entry, confirming the default was learned through RIP rather than statically configured everywhere.
+- `show ip eigrp neighbors` on R1 listed two adjacencies, 10.0.0.2 on FastEthernet0/0 and 10.0.3.2 on FastEthernet1/1, both with a stable hold time and uptime, confirming EIGRP had formed neighbours on both paths.
+- `show ip route` on R1 after EIGRP was enabled showed every 10.1.x network as a D route at administrative distance 90 with composite metrics, while 203.0.113.0/24 and the default route remained as R and R* entries at distance 120.
+
+The routing table after EIGRP was the interesting result: both protocols were advertising the 10.x networks, but EIGRP's administrative distance of 90 beat RIP's 120, so all of those routes were installed as D entries. The 203.0.113.0/24 network and the default route stayed as RIP because only RIP was advertising them — EIGRP was never given that network and was not originating the default — so the two protocols coexisted on the same routers with each supplying what the other did not.
+
+**What I learned / a problem I fixed:**
+The passive interface was the part I had to think about most: `passive-interface f1/1` stops RIP sending updates out toward the ISP but the `network 203.0.113.0` command is still needed to advertise that connected network inward, so the two commands do different jobs and both were required to meet the requirement. The second lesson was seeing administrative distance act as a tiebreaker between two live protocols rather than as theory — RIP kept running the whole time but its 10.x routes simply never made it into the table, and the routes it did keep were the ones EIGRP had no opinion about. I also learned that `default-information originate` is what turns a single static default on the edge router into a network-wide default route, which is far less error-prone than configuring a default static on every router.
+
+**Credit:** Lab scenario and instructions belong to the Flackbox CCNA course by Neil Anderson. The original lab guide and answer key are paid course content and are not reproduced here; this README records only what I configured and verified myself.

@@ -1,0 +1,20 @@
+# Lab: Network Device Management
+
+**Source:** Flackbox CCNA course, Lab 34 — Network Device Management (https://www.flackbox.com/)
+
+**Goal:** Configure SNMP read-only and read-write community strings on R1 and send all Syslog severity levels to an external NMS server, then verify that interface state changes actually arrive at the server.
+
+**What I configured:**
+I configured SNMP communities on R1 with `snmp-server community Flackbox1 ro` for read-only access and `snmp-server community Flackbox2 rw` for read-write access, which is the SNMPv1 and SNMPv2c model where access is granted by a shared community string rather than a username and password. I then pointed the router at the external Syslog server with `logging 10.0.0.100` and set the trap level with `logging trap debugging`, which is severity level 7 — the most verbose level — so that every event from level 0 (emergencies) through level 7 (debugging) is sent to the server. The trap level is the setting that decides how much gets logged remotely, so leaving it at the default would have sent only the more severe messages and the interface state changes in this lab might not have appeared. I generated a real event to test the path by flapping an interface, using `interface f0/1`, then `no shutdown` followed by `shutdown`, which produced the `%LINK-5-CHANGED` messages on the router console.
+
+**How I verified it:**
+- `show logging` on R1 confirmed the configuration had taken effect. It reported `Syslog logging: enabled` with zero messages dropped or rate-limited, `Console logging: level debugging`, `Monitor logging: level debugging`, and `Trap logging: level debugging` with `Logging to 10.0.0.100 (udp port 514, audit disabled, authentication disabled, encryption disabled, link up)`. That output confirmed both that the destination was registered and that the trap severity was set to debugging.
+- The interface flap produced two messages on the router, `%LINK-5-CHANGED: Interface FastEthernet0/1, changed state to up` and then `%LINK-5-CHANGED: Interface FastEthernet0/1, changed state to administratively down`.
+- On the NMS server at 10.0.0.100 I opened the Services tab, selected SYSLOG, and confirmed the service was On and that both messages had arrived, with the hostname showing as 10.0.0.1 and the same `%LINK-5-CHANGED` text for the interface coming up and then going administratively down. That confirmed the full path from the router's logging process over UDP port 514 to the external server.
+
+The `5` in `LINK-5-CHANGED` is the severity level — 5 is "notification" — which is useful to know when deciding what to set the trap level to, because a trap level of 5 would have sent these messages but a trap level of 3 would not.
+
+**What I learned / a problem I fixed:**
+The key lesson was that there are two separate settings involved in remote Syslog: `logging <server>` defines the destination, while `logging trap <level>` defines how much is actually sent, and getting only the first one right is a common reason for an empty Syslog server. Setting `logging trap debugging` sends everything, which is useful in a lab but would be noisy in production where a level like 6 (informational) or 5 (notification) is more typical. The second lesson was that SNMPv1 and SNMPv2c community strings are effectively passwords sent in clear text, which is exactly why the read-write string in particular should never be used outside a lab and why SNMPv3 with proper authentication exists. I also noted that this lab configures the SNMP communities but never actually queries them from the NMS server, so the SNMP part was verified only by inspecting the running configuration rather than by testing a real poll — worth being honest about in the write-up.
+
+**Credit:** Lab scenario and instructions belong to the Flackbox CCNA course by Neil Anderson. The original lab guide and answer key are paid course content and are not reproduced here; this README records only what I configured and verified myself.
